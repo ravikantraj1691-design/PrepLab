@@ -4,7 +4,7 @@
 // DATABASE_URL scheme:
 //   - DATABASE_URL starts with "file:"      → provider = "sqlite"
 //   - DATABASE_URL starts with "postgres"    → provider = "postgresql"
-//   - DATABASE_URL unset                     → keep "sqlite" (local dev default)
+//   - DATABASE_URL unset                     → keep "postgresql" (production-safe default)
 //
 // Runs on `postinstall` (see package.json) so that when Vercel builds with a
 // Postgres DATABASE_URL, Prisma generates the correct client automatically.
@@ -16,18 +16,17 @@ import path from "node:path";
 const SCHEMA = path.resolve("prisma/schema.prisma");
 const url = process.env.DATABASE_URL || "";
 
-let provider = "sqlite";
-if (url.startsWith("postgres")) {
-  provider = "postgresql";
-} else if (url.startsWith("file:")) {
+// Default to "postgresql" (production-safe) — only switch to "sqlite" when
+// DATABASE_URL explicitly starts with "file:". This ensures Vercel always
+// generates a Postgres-compatible client even if DATABASE_URL is not available
+// during the postinstall phase.
+let provider = "postgresql";
+if (url.startsWith("file:")) {
   provider = "sqlite";
 }
-// Any other value (incl. empty): leave as sqlite (the local default).
+// If DATABASE_URL starts with "postgres", keep "postgresql" (already the default).
 
 const original = fs.readFileSync(SCHEMA, "utf8");
-// Find the datasource block and replace its `provider = "..."` line only.
-// We split into lines so the match is robust to comments and other fields
-// appearing before/after the provider line.
 const lines = original.split("\n");
 let inDatasource = false;
 let replaced = false;

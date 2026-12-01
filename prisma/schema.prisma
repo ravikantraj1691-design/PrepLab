@@ -5,15 +5,15 @@
 // based on the DATABASE_URL scheme:
 //   - "file:..."  → sqlite   (local dev)
 //   - "postgres..." → postgresql (Vercel / production)
-// The `provider` line below is the default for local dev and may be rewritten
-// by the postinstall hook before `prisma generate` runs.
+// The `provider` line below defaults to "postgresql" (production-safe) and is
+// rewritten to "sqlite" by the postinstall hook when DATABASE_URL starts with "file:".
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -35,13 +35,11 @@ model Candidate {
   mock1Recording  String?
   mock1Feedback   String?
   mock1NextDate   String?
-
   mock2Done       String?
   mock2Recording  String?
   mock2Feedback   String?
   mock2NextDate   String?
   mock2DelayReason String?
-
   mock3Done       String?
   mock3Recording  String?
   mock3Feedback   String?
@@ -49,6 +47,8 @@ model Candidate {
   mock3DelayReason String?
   reasonNotDone   String?
   feedback        String?
+  prepDocId       String?  @unique
+  resumeText      String?
   dbCreatedAt     DateTime @default(now())
   dbUpdatedAt     DateTime @updatedAt
 
@@ -70,4 +70,97 @@ model User {
   expertEmail  String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+}
+
+model PrepDoc {
+  id            String    @id @default(cuid())
+  resumeText    String
+  jobDescription String?
+  candidateName String?
+  targetRole    String?
+  passcode      String
+  content       String?
+  status        String    @default("pending")
+  step          Int       @default(0)
+  stepLabel     String?
+  error         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  completedAt   DateTime?
+  template      String?
+  priorFeedback String?
+  targetRound   Int?
+  shareToken    String?   @unique
+  hideAnswers   Boolean   @default(false)
+  sectionStatus String?
+  pdfStatus     String?
+  pdfError      String?
+  pdfGeneratedAt DateTime?
+  mockSessions  MockSession[]
+  bankEntries   QuestionBankEntry[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model MockSession {
+  id            String    @id @default(cuid())
+  prepDocId     String
+  prepDoc       PrepDoc   @relation(fields: [prepDocId], references: [id], onDelete: Cascade)
+  candidateId   String?
+  expertEmail   String?
+  round         Int       @default(1)
+  responses     String?
+  notes         String?
+  score         String?
+  status        String    @default("in_progress")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  completedAt   DateTime?
+  mode          String    @default("expert")
+  selfShareToken String?  @unique
+  candidateEmail String?
+  selfLastSavedAt DateTime?
+
+  @@index([candidateId])
+  @@index([expertEmail])
+  @@index([prepDocId])
+  @@index([selfShareToken])
+}
+
+model QuestionBankEntry {
+  id            String    @id @default(cuid())
+  prepDocId     String?
+  prepDoc       PrepDoc?  @relation(fields: [prepDocId], references: [id], onDelete: SetNull)
+  candidateName String?
+  type          String
+  question      String
+  answer        String?
+  keyPoints     String?
+  difficulty    Int?
+  tags          String?
+  notes         String?
+  starred       Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+
+  @@index([type])
+  @@index([difficulty])
+  @@index([starred])
+  @@index([prepDocId])
+}
+
+model WorkRequest {
+  id        String   @id @default(cuid())
+  kind      String
+  request   String
+  response  String?
+  status    String   @default("pending")
+  error     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+
+  @@index([status])
+  @@index([kind])
+  @@index([createdAt])
 }
