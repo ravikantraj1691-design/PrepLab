@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Users, LogIn, Loader2 } from "lucide-react";
 
 interface Props {
+  /// Optional callback invoked after a successful login. If omitted, the page
+  /// is reloaded so the server component re-renders with the new session.
   onLoggedIn?: (user: { id: string; email: string; role: "admin" | "expert"; expertEmail: string | null }) => void;
 }
 
@@ -27,11 +29,19 @@ export function LoginScreen({ onLoggedIn }: Props = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
-      const data = await resp.json();
+      // Handle empty/non-JSON responses gracefully — the serverless function
+      // may return an empty body on DB timeout (Neon auto-pause) or crash.
+      const data = await resp.json().catch(() => null);
       if (!resp.ok) {
-        setError(data.error || "Login failed");
+        setError(data?.error || `Login failed (HTTP ${resp.status}). The server may be busy — please try again in a moment.`);
         return;
       }
+      if (!data) {
+        setError("The server returned an empty response. Please try again.");
+        return;
+      }
+      // If a callback was provided, use it; otherwise reload the page so the
+      // server component re-renders with the new session cookie.
       if (onLoggedIn) {
         onLoggedIn(data.user);
       } else {
@@ -52,7 +62,7 @@ export function LoginScreen({ onLoggedIn }: Props = {}) {
             <Users className="h-6 w-6" />
           </div>
           <CardTitle className="text-xl">Mock Tracker</CardTitle>
-          <CardDescription>Sign in to manage candidate interview records.</CardDescription>
+          <CardDescription>Expert sign-in to manage candidate interview records.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="space-y-4">
@@ -92,7 +102,7 @@ export function LoginScreen({ onLoggedIn }: Props = {}) {
               {loading ? "Signing in…" : "Sign in"}
             </Button>
             <p className="text-xs text-slate-500 text-center pt-2 border-t border-slate-100">
-              Admins: sign in with the email and password you set up.
+              Expert access only. Contact your administrator if you need an account.
             </p>
           </form>
         </CardContent>
