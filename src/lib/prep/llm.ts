@@ -1,91 +1,25 @@
-// Thin LLM wrapper around z-ai-web-dev-sdk with retry + JSON extraction.
-// Backend-only — never import from client code.
-
-import ZAI from "z-ai-web-dev-sdk";
-import { readFile } from "fs/promises";
-import { join } from "path";
-import { cacheAside, getCache } from "../cache";
-import { CacheKeys, CacheTTL } from "../cache-keys";
-
-let zaiInstance: ZAI | null = null;
-
-async function resolveConfig(): Promise<{ baseUrl: string; apiKey: string; chatId?: string; userId?: string; token?: string }> {
-  if (process.env.ZAI_BASE_URL && process.env.ZAI_API_KEY) {
-    return { baseUrl: process.env.ZAI_BASE_URL, apiKey: process.env.ZAI_API_KEY, chatId: process.env.ZAI_CHAT_ID, userId: process.env.ZAI_USER_ID, token: process.env.ZAI_TOKEN };
-  }
-  const os = await import("os");
-  const candidates = [join(process.cwd(), ".z-ai-config"), join(os.homedir(), ".z-ai-config"), "/etc/.z-ai-config"];
-  for (const p of candidates) {
-    try { const raw = await readFile(p, "utf-8"); const cfg = JSON.parse(raw); if (cfg.baseUrl && cfg.apiKey) return cfg; } catch {}
-  }
-  throw new Error("ZAI config not found. Set ZAI_BASE_URL + ZAI_API_KEY env vars, or create .z-ai-config.");
-}
-
-async function getZai(): Promise<ZAI> {
-  if (!zaiInstance) { const config = await resolveConfig(); zaiInstance = new (ZAI as unknown as new (config: unknown) => ZAI)(config); }
-  return zaiInstance;
-}
+// LLM wrapper — STUB for Vercel deployment.
+// The real z-ai-web-dev-sdk is only available in the sandbox.
+// On Vercel, the prep pipeline is never called (canRunPipelineLocally() returns false),
+// so these stub functions are never invoked. They exist only to satisfy imports.
+// The extractJSON function IS used (by the pipeline for JSON parsing), so it's kept.
 
 export interface ChatMessage { role: "system" | "user" | "assistant"; content: string; }
 export interface ChatOpts { temperature?: number; }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const MIN_LLM_INTERVAL_MS = 2000;
-let lastLLMCallAt = 0;
-
-async function paceLLM(): Promise<void> {
-  const wait = lastLLMCallAt + MIN_LLM_INTERVAL_MS - Date.now();
-  if (wait > 0) await sleep(wait);
-  lastLLMCallAt = Date.now();
-}
-
-function isRateLimitError(err: unknown): boolean {
-  const msg = (err as Error)?.message ?? "";
-  return msg.includes("429") || /rate limit|too many requests/i.test(msg);
-}
-
 export async function chat(messages: ChatMessage[], retries = 3, opts?: ChatOpts): Promise<string> {
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      await paceLLM();
-      const zai = await getZai();
-      const completion = await zai.chat.completions.create({ messages: messages as never, thinking: { type: "disabled" }, max_tokens: 16000, ...(opts?.temperature !== undefined ? { temperature: opts.temperature } : {}) } as never);
-      const content = completion.choices[0]?.message?.content;
-      if (!content || content.trim().length === 0) throw new Error("Empty response from LLM");
-      return content.trim();
-    } catch (err) {
-      lastError = err;
-      if (attempt < retries) { const wait = isRateLimitError(err) ? 15000 * attempt : 1500 * attempt; await sleep(wait); }
-    }
-  }
-  throw new Error(`LLM call failed after ${retries} attempts: ${(lastError as Error)?.message}`);
+  throw new Error("LLM calls are only available in the sandbox environment.");
 }
 
 export async function chatJSON<T = unknown>(messages: ChatMessage[], retries = 3, opts?: ChatOpts): Promise<T> {
-  let lastErr: unknown;
-  let backoffMs = 20000;
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    const msgs = attempt === 0 ? messages : [...messages, { role: "assistant" as const, content: "(Your previous response was not valid JSON. Please respond with ONLY a single valid JSON object — no markdown, no prose, no code fences.)" }];
-    let raw: string;
-    try { raw = await chat(msgs, 2, opts); } catch (err) { lastErr = err; if (attempt < retries) { await sleep(isRateLimitError(err) ? backoffMs : 1000); backoffMs = Math.min(backoffMs * 2, 90000); } continue; }
-    try { return extractJSON<T>(raw); } catch (err) { lastErr = err; if (attempt < retries) await sleep(1000); }
-  }
-  throw new Error(`chatJSON failed after ${retries + 1} parse attempts: ${(lastErr as Error)?.message ?? "unknown"}`);
+  throw new Error("LLM calls are only available in the sandbox environment.");
 }
 
 export async function chatJSONCached<T = unknown>(messages: ChatMessage[], retries = 3, opts?: ChatOpts): Promise<T> {
-  if (process.env.DISABLE_LLM_CACHE === "1") return chatJSON<T>(messages, retries, opts);
-  const promptHash = hashMessages(messages);
-  const cacheKey = CacheKeys.aiResult(promptHash);
-  return cacheAside<T>(cacheKey, CacheTTL.aiResult, async () => { const result = await chatJSON<T>(messages, retries, opts); void getCache().incr("ai:calls").catch(() => {}); return result; });
+  throw new Error("LLM calls are only available in the sandbox environment.");
 }
 
-function hashMessages(messages: ChatMessage[]): string {
-  const crypto = require("crypto") as typeof import("crypto");
-  const content = JSON.stringify(messages.map((m) => ({ role: m.role, content: m.content })));
-  return crypto.createHash("sha256").update(content).digest("hex").slice(0, 32);
-}
+export function estimateTokens(text: string): number { return Math.ceil(text.length / 4); }
 
 export function extractJSON<T = unknown>(raw: string): T {
   let s = raw.trim();
@@ -147,8 +81,6 @@ function repairTruncatedJSON(s: string): string {
   for (let i = 0; i < open; i++) fixed += "}";
   return fixed;
 }
-
-export function estimateTokens(text: string): number { return Math.ceil(text.length / 4); }
 
 function salvageQuestionsArray(s: string): string | null {
   const arrStart = s.indexOf('"questions"');
