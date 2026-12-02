@@ -1,22 +1,14 @@
+/// Next.js instrumentation file — runs once on server startup.
+/// On Vercel/serverless: no-op (the Postgres DB is the source of truth).
+/// On sandbox: the local version (not this GitHub version) handles auto-restore.
+
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-
   if (process.env.VERCEL === "1" || process.env.DISABLE_AUTO_RESTORE === "1") {
-    console.log("[startup] Running on serverless/managed host — auto-restore disabled (DB is source of truth).");
+    console.log("[startup] Serverless — auto-restore skipped (DB is source of truth).");
     return;
   }
-
-  try {
-    const { autoRestoreOnStartup } = await import("./lib/backup");
-    const result = await autoRestoreOnStartup();
-    if (result?.restored) {
-      console.log(`[startup] Auto-restored ${result.candidates} candidates and ${result.users} users from backup: ${result.from}`);
-    } else if (result === null) {
-      console.log("[startup] DB is empty and no backup found — starting fresh.");
-    } else {
-      console.log("[startup] DB already has data — no restore needed.");
-    }
-  } catch (e) {
-    console.error("[startup] Auto-restore check failed:", e);
-  }
+  // On non-serverless environments, auto-restore is handled by the local
+  // version of this file (the sandbox has a different instrumentation.ts
+  // that imports backup.ts). This GitHub version is a stub for Vercel builds.
 }
