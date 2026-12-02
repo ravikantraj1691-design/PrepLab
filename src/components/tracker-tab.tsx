@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -27,19 +27,19 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Pencil, Plus, Search, Trash2, ArrowUp, ArrowDown, Eye, AlertTriangle } from "lucide-react";
+import { Pencil, Plus, Search, Trash2, ArrowUp, ArrowDown, Eye, AlertTriangle, FileText, Download, Play, Clock, Loader2 } from "lucide-react";
 import { CandidateRow } from "@/lib/types";
 import { scoreColor, ratingColor, expertShort } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { CandidateFormDialog } from "./candidate-form";
 import { CandidateDetailsDialog } from "./candidate-details";
 import { MockDelayDialog, getPendingMockRound, daysOverdue } from "./mock-delay-dialog";
+import { CandidatePrepDialog } from "./candidate-prep-dialog";
 
 interface Props {
   rows: CandidateRow[];
   loading: boolean;
   expertsFromDb: string[];
-  /// "admin" = full add/edit/delete; "expert" = edit own only (no add, no delete).
   userRole: "admin" | "expert";
   onSaved: (row: CandidateRow) => void;
   onDeleted: (id: string) => void;
@@ -57,22 +57,19 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortKey, setSortKey] = useState<SortKey>("updatedAt");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<CandidateRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CandidateRow | null>(null);
   const [detailsTarget, setDetailsTarget] = useState<CandidateRow | null>(null);
   const [delayTarget, setDelayTarget] = useState<CandidateRow | null>(null);
+  const [prepTarget, setPrepTarget] = useState<CandidateRow | null>(null);
 
-  // Auto-open the delay dialog for the most overdue pending mock when the
-  // expert first lands on the tracker. Only fires once per load.
   const autoOpenedRef = useRef(false);
   useEffect(() => {
     if (autoOpenedRef.current) return;
     if (loading) return;
     if (rows.length === 0) return;
     autoOpenedRef.current = true;
-    // Find candidates with a pending mock round, sorted by most overdue first.
     const pending = rows
       .map((r) => ({ r, round: getPendingMockRound(r), overdue: daysOverdue(r, getPendingMockRound(r) ?? 2) }))
       .filter((x) => x.round !== null)
@@ -132,6 +129,32 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
     setDetailsTarget(r);
   };
 
+  const [runMockBusy, setRunMockBusy] = useState<string | null>(null);
+  const handleRunMock = async (r: CandidateRow) => {
+    if (!r.prepDocId) {
+      setPrepTarget(r);
+      return;
+    }
+    setRunMockBusy(r.id);
+    try {
+      const round = (r.mock3Done || "").toLowerCase() === "yes" ? 3
+        : (r.mock2Done || "").toLowerCase() === "yes" ? 3
+        : (r.mock1Done || "").toLowerCase() === "yes" ? 2
+        : 1;
+      const resp = await fetch(`/api/candidates/${r.id}/mock-sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ round }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Failed to start mock session");
+      window.location.href = `/mock-sessions/${data.id}`;
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+      setRunMockBusy(null);
+    }
+  };
+
   const confirmDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -145,9 +168,22 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
     }
   };
 
+  // --- Prep doc linking ---
+  // When a prep doc is generated/linked to a candidate, we update ONLY that
+  // candidate's prepDocId in the rows via onSaved (a targeted in-place update).
+  // We do NOT call onRefresh() because that causes the tracker to reload and
+  // the prep dialog to reset, losing the user's resume text and generation progress.
+  const prepTargetRef = useRef(prepTarget);
+  prepTargetRef.current = prepTarget;
+  const handlePrepLinked = useCallback((prepDocId: string) => {
+    const target = prepTargetRef.current;
+    if (target) {
+      onSaved({ ...target, prepDocId });
+    }
+  }, [onSaved]);
+
   return (
     <div className="space-y-4">
-      {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
@@ -189,12 +225,10 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
         )}
       </div>
 
-      {/* Result count */}
       <div className="text-sm text-slate-500">
         Showing <strong className="text-slate-700">{filtered.length}</strong> of {rows.length} candidates
       </div>
 
-      {/* Table */}
       <div className="rounded-lg border border-slate-200 overflow-hidden bg-white">
         <div className="max-h-[65vh] overflow-auto">
           <Table>
@@ -216,20 +250,19 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
                 <TableHead className="text-center">M3</TableHead>
                 <TableHead className="text-center">Pending</TableHead>
                 <TableHead>Next Mock</TableHead>
+                <TableHead className="text-center">Prep Doc</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={17} className="text-center text-slate-400 py-12">Loading…</TableCell>
+                  <TableCell colSpan={18} className="text-center text-slate-400 py-12">Loading…</TableCell>
                 </TableRow>
               )}
               {!loading && filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={17} className="text-center text-slate-400 py-12">
-                    No candidates match your filters.
-                  </TableCell>
+                  <TableCell colSpan={18} className="text-center text-slate-400 py-12">No candidates match your filters.</TableCell>
                 </TableRow>
               )}
               {!loading && filtered.map((r, i) => (
@@ -265,6 +298,13 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
                   <MockDoneCell v={r.mock3Done} />
                   <PendingCell row={r} onPrompt={() => setDelayTarget(r)} />
                   <TableCell className="text-xs text-slate-600 whitespace-nowrap">{formatDate(r.mock1NextDate) || "—"}</TableCell>
+                  <TableCell className="text-center">
+                    <PrepDocCell
+                      row={r}
+                      onGenerate={() => setPrepTarget(r)}
+                      onRunMock={() => handleRunMock(r)}
+                    />
+                  </TableCell>
                   <TableCell className="text-right whitespace-nowrap">
                     <Button variant="ghost" size="sm" onClick={() => handleViewDetails(r)} title="View details">
                       <Eye className="h-3.5 w-3.5" />
@@ -294,19 +334,15 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
         onSaved={onSaved}
       />
 
-      {/* Read-only details view — opened by clicking the candidate name or the eye icon */}
       <CandidateDetailsDialog
         open={!!detailsTarget}
         onOpenChange={(o) => !o && setDetailsTarget(null)}
         candidate={detailsTarget}
-        onEdit={(r) => {
-          setDetailsTarget(null);
-          handleEdit(r);
-        }}
+        onEdit={(r) => { setDetailsTarget(null); handleEdit(r); }}
+        onGeneratePrep={(r) => { setDetailsTarget(null); setPrepTarget(r); }}
+        onRunMock={(r) => { setDetailsTarget(null); handleRunMock(r); }}
       />
 
-      {/* Pending-mock delay reason popup — auto-opens for experts on load, or when the
-          pending indicator in the table is clicked. */}
       <MockDelayDialog
         open={!!delayTarget}
         onOpenChange={(o) => !o && setDelayTarget(null)}
@@ -314,7 +350,13 @@ export function TrackerTab({ rows, loading, expertsFromDb, userRole, onSaved, on
         onSaved={onSaved}
       />
 
-      {/* Delete confirmation */}
+      <CandidatePrepDialog
+        open={!!prepTarget}
+        onOpenChange={(o) => !o && setPrepTarget(null)}
+        candidate={prepTarget}
+        onLinked={handlePrepLinked}
+      />
+
       <Dialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -373,9 +415,6 @@ function MockDoneCell({ v }: { v: string | null }) {
   );
 }
 
-/// Cell that shows a clickable "!" indicator when a mock round is pending
-/// (mock 1 done but mock 2 not done → pending 2; mock 2 done but mock 3 not done → pending 3).
-/// Clicking opens the MockDelayDialog so the expert can record why the mock hasn't happened.
 function PendingCell({ row, onPrompt }: { row: CandidateRow; onPrompt: () => void }) {
   const round = getPendingMockRound(row);
   if (!round) {
@@ -401,5 +440,51 @@ function PendingCell({ row, onPrompt }: { row: CandidateRow; onPrompt: () => voi
         M{round}
       </button>
     </TableCell>
+  );
+}
+
+function PrepDocCell({ row, onGenerate, onRunMock }: {
+  row: CandidateRow;
+  onGenerate: () => void;
+  onRunMock: () => void;
+}) {
+  const daysToMock = (() => {
+    if (!row.mock1NextDate) return null;
+    const d = new Date(row.mock1NextDate);
+    if (isNaN(d.getTime())) return null;
+    return Math.ceil((d.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+  })();
+  const mockSoon = daysToMock !== null && daysToMock <= 3 && daysToMock >= -1;
+
+  if (!row.prepDocId) {
+    return (
+      <div className="flex items-center justify-center gap-1">
+        {mockSoon ? (
+          <button
+            type="button"
+            onClick={onGenerate}
+            title={`Mock scheduled in ${daysToMock} day(s) — generate the prep doc now!`}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100 text-amber-800 px-1.5 py-0.5 text-xs font-medium hover:bg-amber-200 animate-pulse"
+          >
+            <Clock className="h-3 w-3" /> Generate
+          </button>
+        ) : (
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-slate-500" onClick={onGenerate} title="Generate prep document">
+            <FileText className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center justify-center gap-0.5">
+      <Button variant="ghost" size="sm" className="h-7 px-1.5 text-blue-700 hover:text-blue-800" onClick={onGenerate} title="View / regenerate prep document">
+        <FileText className="h-3.5 w-3.5" />
+      </Button>
+      <Button variant="ghost" size="sm" className="h-7 px-1.5 text-emerald-700 hover:text-emerald-800" onClick={onRunMock} title="Run mock with this prep doc (companion mode)">
+        <Play className="h-3.5 w-3.5" />
+      </Button>
+    </div>
   );
 }
