@@ -2,22 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSessionUser, unauthorized, forbidden } from "@/lib/auth";
 import { PIPELINE_STEPS } from "@/lib/prep/types";
+import { isLLMConfigured } from "@/lib/prep/llm";
 
 /// Compare an expert's email to a candidate's expert field case-insensitively.
 const ownsCandidate = (expertEmail: string | null, candidateExpert: string | null) =>
   (expertEmail || "").toLowerCase() === (candidateExpert || "").toLowerCase();
-
-/// Detect whether the pipeline can run in this environment (sandbox-only,
-/// because the z-ai internal API isn't reachable from Vercel serverless).
-async function canRunPipelineLocally(): Promise<boolean> {
-  try {
-    const fs = await import("node:fs/promises");
-    await fs.access("/etc/.z-ai-config");
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function runPipelineInBackground(
   prepDocId: string,
@@ -120,8 +109,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 ///
 /// Creates a new PrepDoc row, atomically swaps the candidate.prepDocId link to
 /// point at it (clearing the old link so the unique constraint holds), and
-/// triggers generation. On Vercel the row is created in `pending` status and
-/// the sandbox worker picks it up; in the sandbox the pipeline runs inline.
+/// triggers generation. When OPENAI_API_KEY is set, the pipeline runs inline
+/// (works on Vercel); otherwise the row stays pending.
 ///
 /// Auth: admin, or the expert who owns the candidate.
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -298,10 +287,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     );
   }
 
-  // Kick off generation. In the sandbox this runs inline (fast path); on
-  // Vercel the row stays pending until the sandbox worker picks it up.
-  const canRunLocally = await canRunPipelineLocally();
-  if (canRunLocally) {
+  // Kick off generation. When OPENAI_API_KEY is set (Vercel or sandbox), the
+  // pipeline runs inline in a background promise. Without it, the doc stays
+  // pending until an external worker processes it.
+  if (isLLMConfigured()) {
     void runPipelineInBackground(doc.id, cappedResume, cappedJD, "text", effectiveTemplate, effectivePriorFeedback, effectiveTargetRound);
   }
 
