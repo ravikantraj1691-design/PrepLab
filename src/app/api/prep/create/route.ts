@@ -1,27 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { PIPELINE_STEPS } from "@/lib/prep/types";
+import { isLLMConfigured } from "@/lib/prep/llm";
 
 /// POST /api/prep/create
 /// Body: { resumeText: string, jobDescription?: string, passcode: string, resumeSource: "text"|"pdf" }
 ///
 /// Creates a PrepDoc row with status="pending" and returns immediately. The
-/// frontend then polls /api/prep/[id] for status. Generation is performed by
-/// an out-of-band worker (sandbox-only, because the z-ai internal API is not
-/// reachable from Vercel serverless functions):
+/// frontend then polls /api/prep/[id] for status.
 ///
-///   - In the sandbox/local dev environment, the worker runs alongside the
-///     Next.js dev server (see scripts/prep-worker.ts). It polls Neon for
-///     `pending` rows and runs the full pipeline, writing status updates and
-///     the final content back to the DB.
-///   - On Vercel, no worker runs; rows created here wait for the sandbox
-///     worker to pick them up. This works because Neon is shared between
-///     Vercel and the sandbox.
+/// When OPENAI_API_KEY is set (Vercel or sandbox), the pipeline runs inline
+/// in a background promise — the response returns immediately with the doc ID,
+/// and the pipeline updates the DB row as it progresses. The frontend polls
+/// the status endpoint to see progress.
 ///
-/// If we ARE in the sandbox (detected by availability of /etc/.z-ai-config
-/// and a non-Vercel env), we kick off the pipeline inline as a fast path
-/// that also serves the dev server. In all cases the row exists immediately
-/// so the UI can start polling.
+/// Without OPENAI_API_KEY, the row stays pending until an external worker
+/// processes it.
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== "object") {
@@ -54,11 +48,7 @@ export async function POST(req: NextRequest) {
 
   // DUPLICATE-JOB GUARD: if a doc with the same passcode is still pending or
   // generating and was created within the last 2 minutes, return it instead of
-  // creating a second doc. This catches double-clicks on the Generate button
-  // (the standalone /prep page has no candidate link to dedupe by, so we use
-  // passcode + recency as the dedupe key). After 2 minutes we assume the
-  // previous submit was either abandoned or the user legitimately wants a
-  // fresh generation.
+  // creating a second doc. This catches double-clicks on the Generate button.
   const recentCutoff = new Date(Date.now() - 2 * 60 * 1000);
   const existing = await db.prepDoc.findFirst({
     where: {
@@ -95,12 +85,10 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  // Fast path: if we're in the sandbox (z-ai config available), run the
-  // pipeline inline. The response still returns immediately because we
-  // don't await the pipeline. The sandbox worker (scripts/prep-worker.ts)
-  // is the primary driver on Vercel; this inline path is for local dev.
-  const canRunLocally = await canRunPipelineLocally();
-  if (canRunLocally) {
+  // When OPENAI_API_KEY is set, run the pipeline inline in a background
+  // promise. The response returns immediately with the doc ID; the pipeline
+  // updates the DB row as it progresses.
+  if (isLLMConfigured()) {
     void runPipelineInBackground(doc.id, cappedResume, cappedJD, source);
   }
 
@@ -110,20 +98,6 @@ export async function POST(req: NextRequest) {
     step: doc.step,
     stepLabel: doc.stepLabel,
   });
-}
-
-/// Detect whether the pipeline can run in this environment. We check for the
-/// local z-ai config file (only present in the sandbox) instead of env vars,
-/// because Vercel sets ZAI_BASE_URL but the internal hostname is unreachable
-/// from serverless.
-async function canRunPipelineLocally(): Promise<boolean> {
-  try {
-    const fs = await import("node:fs/promises");
-    await fs.access("/etc/.z-ai-config");
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /// Fire the pipeline in the background without blocking the response. Errors
