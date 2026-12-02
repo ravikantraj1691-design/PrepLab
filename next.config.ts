@@ -1,7 +1,6 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
   typescript: {
     ignoreBuildErrors: true,
   },
@@ -9,10 +8,9 @@ const nextConfig: NextConfig = {
     ignoreDuringBuilds: true,
   },
   reactStrictMode: false,
-  // Exclude large packages from the serverless bundle. These packages are
-  // still installed via npm and available at runtime via require(), but they
-  // won't be inlined into the serverless function bundle. This prevents the
-  // bundle from exceeding Vercel's 250MB function size limit.
+  // Remove output: "standalone" — it requires a copy step that vercel.json
+  // doesn't run, causing the build to fail. Vercel handles output optimization
+  // automatically without this flag.
   serverExternalPackages: [
     "z-ai-web-dev-sdk",
     "sharp",
