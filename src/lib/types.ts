@@ -1,3 +1,4 @@
+// Shared type for a candidate row in the Mock Tracker.
 export interface CandidateRow {
   id: string;
   candidateName: string;
@@ -27,6 +28,8 @@ export interface CandidateRow {
   mock3DelayReason: string | null;
   reasonNotDone: string | null;
   feedback: string | null;
+  prepDocId: string | null;
+  resumeText: string | null;
 }
 
 export type CandidateInput = Omit<CandidateRow, "id">;
