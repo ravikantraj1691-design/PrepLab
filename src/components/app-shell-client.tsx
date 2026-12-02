@@ -25,9 +25,7 @@ function AppShellSkeleton() {
   );
 }
 
-interface Props {
-  user: AppUser;
-}
+interface Props { user: AppUser; }
 
 export function AppShellClientOnly({ user }: Props) {
   return <AppShellClient user={user} />;
