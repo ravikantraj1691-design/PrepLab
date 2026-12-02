@@ -9,15 +9,27 @@ const nextConfig: NextConfig = {
     ignoreDuringBuilds: true,
   },
   reactStrictMode: false,
-  // Exclude z-ai-web-dev-sdk from the serverless bundle — it's a large package
-  // (~200MB with all its deps) that exceeds Vercel's 250MB function size limit
-  // when bundled. The package is still installed via npm and available at
-  // runtime via require(), but it won't be inlined into the serverless function
-  // bundle. This is safe because the prep pipeline only uses it when
-  // canRunPipelineLocally() returns true (sandbox only), and the dynamic import
-  // (await import("@/lib/prep/pipeline")) means it's loaded on-demand, not at
-  // module initialization time.
-  serverExternalPackages: ["z-ai-web-dev-sdk"],
+  // Exclude large packages from the serverless bundle. These packages are
+  // still installed via npm and available at runtime via require(), but they
+  // won't be inlined into the serverless function bundle. This prevents the
+  // bundle from exceeding Vercel's 250MB function size limit.
+  serverExternalPackages: [
+    "z-ai-web-dev-sdk",
+    "sharp",
+    "xlsx",
+    "@mdxeditor/editor",
+    "pdf-lib",
+    "docx",
+    "react-syntax-highlighter",
+    "recharts",
+    "framer-motion",
+    "@tanstack/react-table",
+    "@dnd-kit/core",
+    "@dnd-kit/sortable",
+    "embla-carousel-react",
+    "next-auth",
+    "next-intl",
+  ],
 };
 
 export default nextConfig;
