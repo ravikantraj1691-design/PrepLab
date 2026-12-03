@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import path from "path";
 import { getSessionUser, unauthorized, forbidden } from "@/lib/auth";
 import { restoreFromBackup, listBackups } from "@/lib/backup";
 
@@ -13,9 +12,9 @@ export async function POST(req: NextRequest) {
   const target = backups.find((b) => b.filename === body.filename);
   if (!target) return NextResponse.json({ error: "Backup file not found" }, { status: 404 });
   try {
-    const BACKUP_DIR = process.env.BACKUP_DIR || "./download/backups";
-    const filepath = path.join(BACKUP_DIR, target.filename);
-    const result = await restoreFromBackup(filepath);
+    // restoreFromBackup is a stub on Vercel (DB is source of truth).
+    // Avoid path.join with dynamic args — triggers Turbopack tracing warning.
+    const result = await restoreFromBackup(target.filename);
     return NextResponse.json({ ok: true, restored: result, from: target.filename });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
