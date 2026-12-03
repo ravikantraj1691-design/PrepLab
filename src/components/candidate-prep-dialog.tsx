@@ -54,6 +54,27 @@ const PIPELINE_STEPS = [
 
 type Phase = "idle" | "submitting" | "polling" | "ready" | "failed";
 
+/// Safely parse a fetch response as JSON. If the response is HTML (e.g. a
+/// Vercel 404/500 error page) or the parse fails, return a descriptive error
+/// object instead of throwing "Unexpected token '<'".
+async function safeJson<T = any>(resp: Response): Promise<T> {
+  const text = await resp.text();
+  // Detect HTML responses (Vercel error pages start with <!DOCTYPE or <html)
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("<!") || trimmed.startsWith("<html") || trimmed.startsWith("<!DOCTYPE")) {
+    throw new Error(
+      `The server returned an HTML page instead of JSON (status ${resp.status}). ` +
+      `This usually means the API route doesn't exist in this deployment — ` +
+      `make sure you're testing on the latest production deployment, not an old preview URL.`
+    );
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Failed to parse server response as JSON (status ${resp.status}). Response: ${text.slice(0, 200)}`);
+  }
+}
+
 export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }: Props) {
   const [resumeText, setResumeText] = useState("");
   const [jdText, setJdText] = useState("");
@@ -114,7 +135,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
           const resp = await fetch(`/api/candidates/${candidate?.id}/prep`);
           if (myGeneration !== pollGenerationRef.current) return;
           if (!resp.ok) { consecutiveErrors++; return; }
-          const data = await resp.json();
+          const data = await safeJson(resp);
           if (myGeneration !== pollGenerationRef.current) return;
           consecutiveErrors = 0;
           const docId = data.prepDocId || knownPrepDocIdRef.current;
@@ -172,7 +193,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
       setHideAnswers(true); setCopied(false);
       if (candidate.prepDocId) {
         fetch(`/api/candidates/${candidate.id}/prep`)
-          .then((r) => (r.ok ? r.json() : null))
+          .then((r) => (r.ok ? safeJson(r) : null))
           .then((data) => {
             if (!data) return;
             if (data.shareToken) { setShareToken(data.shareToken); setHideAnswers(data.hideAnswers ?? true); }
@@ -226,7 +247,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
           priorFeedback: useFeedback && hasPriorFeedback ? "" : undefined,
         }),
       });
-      const data = await resp.json();
+      const data = await safeJson(resp);
       if (!resp.ok) {
         if (resp.status === 409 && data.prepDocId) {
           setPrepDocId(data.prepDocId); setViewerUrl(data.viewerUrl);
@@ -259,7 +280,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
     try {
       const form = new FormData(); form.append("resume", file);
       const resp = await fetch("/api/prep/upload-pdf", { method: "POST", body: form });
-      const data = await resp.json();
+      const data = await safeJson(resp);
       if (!resp.ok) { setError(data.error || "PDF extraction failed"); return; }
       if (!data.text || data.text.trim().length < 100) { setError("Couldn't extract enough text from this PDF. Try pasting the resume manually."); return; }
       setResumeText(data.text);
@@ -276,7 +297,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, hideAnswers }),
       });
-      const data = await resp.json();
+      const data = await safeJson(resp);
       if (!resp.ok) { setError(data.error || "Share update failed"); return; }
       setShareToken(data.shareToken); setHideAnswers(data.hideAnswers);
     } catch (err) { setError((err as Error)?.message || "Share update failed"); }
@@ -305,7 +326,7 @@ export function CandidatePrepDialog({ open, onOpenChange, candidate, onLinked }:
             Prep document — {candidate.candidateName}
           </DialogTitle>
           <DialogDescription>
-            Generate an AI interview prep document for this candidate. The expert who owns the candidate (and admins) can view the result via the link. Takes ~3–5 minutes.
+            Generate an AI interview prep document for this candidate. The expert who owns the candidate (and admins) can view the result via the link. Takes ~3-5 minutes.
           </DialogDescription>
         </DialogHeader>
 
