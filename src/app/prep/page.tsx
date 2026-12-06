@@ -20,7 +20,6 @@ export default function PrepLandingPage() {
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ step: number; label: string } | null>(null);
-  const pollTimer = null as NodeJS.Timeout | null; // legacy; polling now uses timerRef + stopPollingRef
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const stopPollingRef = useRef<(() => void) | null>(null);
 
@@ -34,7 +33,7 @@ export default function PrepLandingPage() {
       const formData = new FormData();
       formData.append("resume", file);
       const resp = await fetch("/api/prep/upload-pdf", { method: "POST", body: formData });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         setError(data.error || "Failed to parse PDF");
         setUploading(false);
@@ -63,9 +62,6 @@ export default function PrepLandingPage() {
     setMode("generating");
     setProgress({ step: 0, label: "Starting…" });
     try {
-      // Kick off generation. The server awaits the full pipeline (up to 250s).
-      // We show a progress UI immediately; if the request is still pending
-      // after 25s, we start polling the status endpoint as a fallback.
       const createResp = await fetch("/api/prep/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -76,13 +72,12 @@ export default function PrepLandingPage() {
           resumeSource: fileName ? "pdf" : "text",
         }),
       });
-      const data = await createResp.json();
+      const data = await createResp.json().catch(() => ({}));
       if (!createResp.ok) {
         setError(data.error || "Failed to start generation");
         setMode("error");
         return;
       }
-      // data has { id, status, step, stepLabel }
       if (data.status === "ready") {
         setMode("done");
         setTimeout(() => router.push(`/prep/${data.id}?passcode=${encodeURIComponent(passcode.trim())}`), 800);
@@ -93,7 +88,6 @@ export default function PrepLandingPage() {
         setMode("error");
         return;
       }
-      // Still generating — poll status.
       pollStatus(data.id);
     } catch (err) {
       setError((err as Error)?.message || "Generation failed");
@@ -102,15 +96,6 @@ export default function PrepLandingPage() {
   };
 
   const pollStatus = (id: string) => {
-    // Recursive setTimeout (NOT setInterval) so a new poll only fires AFTER
-    // the previous one completes — no overlapping requests even on slow
-    // networks. Cleanup happens via stopPolling() on unmount / success / failure.
-    //
-    // Generation counter replaces AbortController: when stop() is called, we
-    // increment the generation. In-flight fetches complete naturally and their
-    // results are discarded via the generation check. This avoids the
-    // AbortError that Chrome DevTools "Pause on uncaught exceptions" would
-    // intercept, freezing the JS event loop and causing requests to pile up.
     const POLL_MS = 3000;
     let active = true;
     let inFlight = false;
@@ -120,8 +105,6 @@ export default function PrepLandingPage() {
       active = false;
       generation++;
     };
-
-    // Expose stop for the unmount cleanup below.
     stopPollingRef.current = stop;
 
     const pollOnce = async () => {
@@ -131,9 +114,10 @@ export default function PrepLandingPage() {
       inFlight = true;
       try {
         const resp = await fetch(`/api/prep/${id}?passcode=${encodeURIComponent(passcode.trim())}`);
-        if (myGen !== generation) return; // stale — stop() was called
-        const data = await resp.json();
-        if (myGen !== generation) return; // stale after json parse
+        if (myGen !== generation) return;
+        const data = await resp.json().catch(() => null);
+        if (myGen !== generation) return;
+        if (!data) return;
         if (resp.status === 401) {
           stop();
           setError("Passcode verification failed");
@@ -154,8 +138,7 @@ export default function PrepLandingPage() {
           return;
         }
       } catch (err) {
-        if (myGen !== generation) return; // stale
-        // Network blip — keep polling.
+        if (myGen !== generation) return;
       } finally {
         if (myGen === generation) {
           inFlight = false;
@@ -165,12 +148,9 @@ export default function PrepLandingPage() {
         timerRef.current = setTimeout(pollOnce, POLL_MS);
       }
     };
-
     void pollOnce();
-    // No setPollTimer — timerRef + stopPollingRef handle cleanup now.
   };
 
-  // Cleanup on unmount — cancel any pending timer + in-flight fetch.
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -208,8 +188,8 @@ export default function PrepLandingPage() {
               <div className="text-xs text-muted-foreground">AI Interview Preparation</div>
             </div>
           </div>
-          <a href="/" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-            ← Back to Mock Tracker
+          <a href="/admin/login" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+            Admin Login
           </a>
         </div>
       </header>
@@ -414,7 +394,8 @@ export default function PrepLandingPage() {
       </main>
 
       <footer className="border-t mt-20 py-6 text-center text-xs text-muted-foreground">
-        Prep Studio · Powered by Mock Tracker
+        <div>Prep Studio · AI Interview Preparation</div>
+        <div className="mt-1"><a href="/admin/login" className="hover:text-foreground transition-colors">Admin Login</a></div>
       </footer>
     </div>
   );
