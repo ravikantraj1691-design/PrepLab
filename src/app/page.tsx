@@ -1,21 +1,20 @@
 import { getSessionUser } from "@/lib/auth";
-import { LoginScreen } from "@/components/login-screen";
+import { redirect } from "next/navigation";
 import { AppShellClientOnly } from "@/components/app-shell-client";
 import type { AppUser } from "@/components/app-shell";
 
-/// Server component — reads the session cookie and renders either the login
-/// screen or the main app shell. This avoids any flash of unauthenticated
-/// content on first paint.
+/// Home route — serves two purposes:
+///   1. If the visitor is a logged-in admin/expert, show the dashboard.
+///   2. If not logged in, redirect to /prep (the standalone document
+///      generator site). This makes the public-facing site a document
+///      generation tool, not an admin login screen.
 ///
-/// AppShell is loaded client-only (ssr: false) via AppShellClientOnly because
-/// its Radix UI components generate mismatched useId() values under SSR +
-/// Turbopack, causing hydration errors. The login screen contains no Radix
-/// components and is safe to server-render.
+/// Admins can still log in via /admin/login.
 export default async function Home() {
   const user = await getSessionUser();
 
   if (!user) {
-    return <LoginScreen />;
+    redirect("/prep");
   }
 
   const appUser: AppUser = {
